@@ -46,7 +46,7 @@ export default function Navbar() {
               aria-label="Go to homepage"
             >
               <img 
-                src="/logo-header.png" 
+                src="/images/clearpath-logo.png" 
                 alt="ClearPath Media" 
                 className="header-logo-image block w-[150px] min-w-[150px] h-auto max-w-none max-h-none object-contain shrink-0" 
               />

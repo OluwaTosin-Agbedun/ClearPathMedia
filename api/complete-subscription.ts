@@ -1,5 +1,5 @@
-import { db, collection, query, where, getDocs, updateDoc, doc, limit } from './_db';
-import { sendConfirmationEmail } from './_email';
+import { db, collection, query, where, getDocs, updateDoc, doc, limit } from './_db.js';
+import { sendConfirmationEmail } from './_email.js';
 
 export default async function handler(req: any, res: any) {
   if (req.method === 'OPTIONS') {
@@ -18,6 +18,18 @@ export default async function handler(req: any, res: any) {
 
   if (!cleanToken) {
     return res.status(400).json({ success: false, error: 'Continuation token is required.' });
+  }
+
+  if (!fName || !sName) {
+    return res.status(400).json({ success: false, error: 'First name and surname are required.' });
+  }
+
+  if (!occ || occ === 'Not Specified') {
+    return res.status(400).json({ success: false, error: 'Occupation is required.' });
+  }
+
+  if (!state || state === 'Not Specified') {
+    return res.status(400).json({ success: false, error: 'State of residence is required.' });
   }
 
   try {
