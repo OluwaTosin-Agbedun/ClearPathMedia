@@ -26,6 +26,7 @@ import SEO from '../components/SEO';
 import ZohoSignupEmbed from '../components/ZohoSignupEmbed';
 import { AnalysisAndFeaturesSection } from '../components/clearpath/AnalysisAndFeaturesSection';
 
+
 function getProgrammeImageUrl(p: Programme): string {
   const pid = (p.id || p.slug || p.title || '').toLowerCase().trim();
   if (pid.includes('osita') || pid === 'ositainsight') {
@@ -69,6 +70,7 @@ export default function Home() {
   const [loading, setLoading] = useState<boolean>(true);
   const [errorStatus, setErrorStatus] = useState<string | null>(null);
   const [cpArticles, setCpArticles] = useState<ClearPathDailyArticle[]>([]);
+  const [latestWeeklyUpdate, setLatestWeeklyUpdate] = useState<any | null>(null);
 
   // Diagnostics states
   const [diagProgrammes, setDiagProgrammes] = useState<number>(0);
@@ -105,7 +107,8 @@ export default function Home() {
         getActiveExplainers(),
         getPublishedProgrammeVideos(),
         getDocs(collection(db, 'briefings')),
-        getDocs(query(collection(db, 'clearpath_daily_articles'), where('status', '==', 'published'), limit(50)))
+        getDocs(query(collection(db, 'clearpath_daily_articles'), where('status', '==', 'published'), limit(50))),
+        getDocs(collection(db, 'electionMattersWeekly'))
       ]);
 
       let siteSettingsConfig: any = null;
@@ -234,7 +237,7 @@ export default function Home() {
       // 5. Briefings result (Client-side fail-safe logic skipped for Featured display)
       // 6. ClearPath Daily Articles
       if (results[5].status === 'fulfilled') {
-        const cpDocs = results[5].value.docs.map((d) => ({ id: d.id, ...d.data() } as ClearPathDailyArticle));
+        let cpDocs = results[5].value.docs.map((d) => ({ id: d.id, ...d.data() } as ClearPathDailyArticle));
         cpDocs.sort((a, b) => {
           const tA = new Date(a.publishedAt || a.createdAt || 0).getTime();
           const tB = new Date(b.publishedAt || b.createdAt || 0).getTime();
@@ -243,6 +246,16 @@ export default function Home() {
         setCpArticles(cpDocs);
       } else {
         console.error('CP Articles Load Error: ', results[5].reason);
+        setCpArticles([]);
+      }
+
+      // 7. Election Matters Weekly Updates
+      if (results[6].status === 'fulfilled') {
+        const weeklyDocs = results[6].value.docs.map(d => ({ id: d.id, ...d.data() }));
+        weeklyDocs.sort((a: any, b: any) => new Date(b.publishedAt || 0).getTime() - new Date(a.publishedAt || 0).getTime());
+        setLatestWeeklyUpdate(weeklyDocs[0] || null);
+      } else {
+        console.error('Weekly Updates Load Error:', results[6].reason);
       }
 
       const isProgActive = (p: Programme) => p.status === 'active' || p.isActive === true;
@@ -552,18 +565,26 @@ export default function Home() {
           mainFeaturedAnalysis={cpArticles.find(a => a.categorySlug === 'todays-brief')}
           inFocusStories={cpArticles.filter(a => a.categorySlug === 'in-focus').slice(0, 2)}
           lensStory={cpArticles.find(a => a.categorySlug === 'clearpath-lens')}
-          latestStoriesList={
-            ['in-focus', 'the-indicator', 'the-public-record', 'clearpath-lens', 'signals-to-watch']
-              .map(slug => cpArticles.find(a => a.categorySlug === slug))
+          latestStoriesList={[
+            ...(latestWeeklyUpdate ? [{
+              id: latestWeeklyUpdate.id,
+              category: 'WEEKLY UPDATE',
+              title: latestWeeklyUpdate.title || 'Election Matters Weekly Update',
+              link: '/election-matters-weekly',
+              date: latestWeeklyUpdate.publishedAt
+            }] : []),
+            ...(['in-focus', 'the-indicator', 'the-public-record', 'clearpath-lens', 'signals-to-watch', 'weekly-features']
+              .map(slug => cpArticles.find(a => a.categorySlug === slug || (slug === 'weekly-features' && a.categorySlug === 'weekly-feature')))
               .filter(Boolean)
               .map(a => ({ 
                 id: a.id, 
-                category: a.category, 
+                category: a.category || (a.categorySlug === 'weekly-features' ? 'WEEKLY FEATURES' : 'ClearPath Daily'), 
                 title: a.categorySlug === 'the-indicator' ? (a.indicatorNumber || 'View Indicator') : a.categorySlug === 'the-public-record' ? (a.title || a.quote || 'The Public Record') : (a.title || 'Read ' + a.category), 
                 link: getArticleUrl(a, a.categorySlug), 
                 date: a.publishedAt 
               }))
-          }
+            )
+          ].slice(0, 5)}
           videoFeed={renderedFeedList}
         />
       </div>
