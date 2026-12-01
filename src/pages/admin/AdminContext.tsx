@@ -130,7 +130,7 @@ export interface AdminContextType {
   logout: () => Promise<void>;
   runSeeder: () => Promise<void>;
   runVideosSeeder: () => Promise<void>;
-  handleSaveItem: (type: string, data: any) => Promise<void>;
+  handleSaveItem: (type: string, data: any, options?: { silent?: boolean }) => Promise<void>;
   handleDeleteItem: (collectionName: string, docId: string, skipConfirm?: boolean) => Promise<boolean>;
   handleUpdateStatus: (collectionName: string, id: string, newStatus: string) => Promise<void>;
   handleUpdateSiteSettings: (settings: SiteSettings) => Promise<void>;
@@ -169,6 +169,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState<boolean>(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [refreshTrigger, setRefreshTrigger] = useState<number>(0);
+  const hasLoadedCollectionsRef = React.useRef<boolean>(false);
 
   // Collections state
   const [programmes, setProgrammes] = useState<Programme[]>([]);
@@ -430,7 +431,9 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
   }, [isAdminUser, refreshTrigger]);
 
   const fetchData = async () => {
-    setLoading(true);
+    if (!hasLoadedCollectionsRef.current) {
+      setLoading(true);
+    }
     try {
       // Programmes
       const progSnap = await getDocs(collection(db, 'programmes'));
@@ -612,6 +615,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
         }
       }
       setAdminUsers(Array.from(deduplicatedMap.values()));
+      hasLoadedCollectionsRef.current = true;
     } catch (e) {
       console.error("Error fetching admin data: ", e);
     } finally {
@@ -776,16 +780,18 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
     return ['super_admin', 'admin', 'content_admin'].includes(userRole);
   };
 
-  const handleSaveItem = async (type: string, data: any) => {
+  const handleSaveItem = async (type: string, data: any, options?: { silent?: boolean }) => {
     if (isReadOnly()) {
-      console.log('Access Denied: Read-only viewers are not allowed to submit modifications.');
-      return;
+      const msg = 'Access Denied: Read-only viewers are not allowed to submit modifications.';
+      console.log(msg);
+      throw new Error(msg);
     }
     
     if (type === 'users') {
       if (!canManageUsers()) {
-        console.log('Access denied: Only Super Administrators can manage administrators.');
-        return;
+        const msg = 'Access denied: Only Super Administrators can manage administrators.';
+        console.log(msg);
+        throw new Error(msg);
       }
       
       const targetEmail = (data.email || '').toLowerCase().trim();
@@ -795,8 +801,9 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       if (isProtectedOwner(targetUserObj)) {
         const isCurrentJerry = user?.email?.toLowerCase() === 'jerryagbedun@gmail.com';
         if (!isCurrentJerry) {
-          console.log('Access Denied: Founder account brand is protected and cannot be edited by other administrators.');
-          return;
+          const msg = 'Access Denied: Founder account brand is protected and cannot be edited by other administrators.';
+          console.log(msg);
+          throw new Error(msg);
         }
       }
       
@@ -812,38 +819,44 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       // Target checks on disabling/locking self
       if (data.email?.toLowerCase().trim() === user?.email?.toLowerCase()) {
         if (data.status === 'disabled' || data.disabled === true) {
-          console.log('Safety lock: You cannot disable your own active administrator account.');
-          return;
+          const msg = 'Safety lock: You cannot disable your own active administrator account.';
+          console.log(msg);
+          throw new Error(msg);
         }
         if (data.role !== 'super_admin') {
-          console.log('Safety lock: You cannot demote yourself from Super Admin role.');
-          return;
+          const msg = 'Safety lock: You cannot demote yourself from Super Admin role.';
+          console.log(msg);
+          throw new Error(msg);
         }
       }
     } else {
       // Content save checks
       if (!canManageContent()) {
-        console.log('Access Denied: Your administrator role prefix does not permit content management.');
-        return;
+        const msg = 'Access Denied: Your administrator role does not permit content management.';
+        console.log(msg);
+        throw new Error(msg);
       }
       
       // Publish vs save draft checks
       const isPublishing = data.status === 'published' || data.status === 'active';
       if (isPublishing && !canPublishContent()) {
-        console.log('Access Denied: You do not have permissions to publish content assets. Please save as a draft or inactive status.');
-        return;
+        const msg = 'Access Denied: You do not have permission to publish content. Please save as a draft instead.';
+        console.log(msg);
+        throw new Error(msg);
       }
     }
 
-    setLoading(true);
+    const useGlobalLoading = !options?.silent && type !== 'clearpath_daily_articles';
+    if (useGlobalLoading) {
+      setLoading(true);
+    }
     try {
+      const isNewDocument = !data.id;
       let documentId = data.id || data.slug || data.uid;
 
       if (type === 'users') {
         if (!data.email) {
-          console.log('Email is required for creating an administrator.');
-          setLoading(false);
-          return;
+          throw new Error('Email is required for creating an administrator.');
         }
         data.email = data.email.toLowerCase().trim();
         documentId = data.email;
@@ -869,16 +882,66 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (!documentId) {
-        const autoSlug = (data.title || 'item')
+        const autoSlug = (data.title || data.title1 || data.signalEvent1 || data.categorySlug || 'item')
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, '-')
           .replace(/(^-|-$)+/g, '');
         documentId = autoSlug + '-' + Math.floor(Math.random() * 1000);
       }
 
-      const cleanData = { ...data };
+      // Defense-in-depth for ClearPath Daily articles:
+      // 1. Prevent slashes in new document IDs (which break Firestore collection paths)
+      // 2. Prevent silent overwrites of existing documents when creating a new article
+      if (type === 'clearpath_daily_articles' && isNewDocument) {
+        documentId = String(documentId)
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, '-')
+          .replace(/-+/g, '-')
+          .replace(/(^-|-$)+/g, '');
+
+        const catPrefix = String(data.categorySlug || '')
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, '-')
+          .replace(/(^-|-$)+/g, '');
+
+        if (catPrefix && !documentId.includes(catPrefix)) {
+          documentId = `${catPrefix}-${documentId || Date.now().toString(36)}`;
+        }
+        if (!documentId) {
+          documentId = `${catPrefix || 'article'}-${Date.now().toString(36)}`;
+        }
+
+        // Verify against Firestore directly so a new article can NEVER overwrite an existing one
+        const existingSnap = await getDoc(doc(db, type, documentId));
+        if (existingSnap.exists()) {
+          let suffix = 2;
+          let candidateId = `${documentId}-${suffix}`;
+          while ((await getDoc(doc(db, type, candidateId))).exists() && suffix < 20) {
+            suffix += 1;
+            candidateId = `${documentId}-${suffix}`;
+          }
+          if (suffix >= 20) {
+            candidateId = `${documentId}-${Date.now().toString(36).slice(-4)}`;
+          }
+          documentId = candidateId;
+        }
+      } else if (type !== 'users' && isNewDocument && typeof documentId === 'string' && documentId.includes('/')) {
+        documentId = documentId.replace(/\/+/g, '-').replace(/(^-|-$)+/g, '');
+      }
+
+      const cleanData: Record<string, any> = {};
+      for (const [k, v] of Object.entries(data)) {
+        if (v !== undefined) {
+          cleanData[k] = v;
+        }
+      }
       if (!cleanData.id && type !== 'users') {
         cleanData.id = documentId;
+      }
+      if (type === 'clearpath_daily_articles' && isNewDocument) {
+        cleanData.slug = documentId;
       }
       cleanData.updatedAt = new Date().toISOString();
       if (!cleanData.createdAt) {
@@ -897,6 +960,17 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      // Optimistically update ClearPath Daily local list so UI reflects immediately
+      if (type === 'clearpath_daily_articles') {
+        setClearpathDailyArticles(prev => {
+          const exists = prev.some(a => a.id === documentId);
+          if (exists) {
+            return prev.map(a => a.id === documentId ? ({ ...cleanData, id: documentId } as ClearPathDailyArticle) : a);
+          }
+          return [{ ...cleanData, id: documentId } as ClearPathDailyArticle, ...prev];
+        });
+      }
+
       // Log for audit
       if (type === 'users') {
         const isNewUser = !data.uid && !data.id;
@@ -909,21 +983,24 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
           { role: data.role, status: data.status, name: data.name }
         );
       } else {
-        const isNew = !data.id;
         await logAdminAction(
           user?.email || '',
           user?.uid || '',
-          `${isNew ? 'create' : 'edit'}_${type}`,
+          `${isNewDocument ? 'create' : 'edit'}_${type}`,
           'system',
-          { id: data.id || data.slug || 'unknown', title: data.title || 'unnamed' }
+          { id: documentId || 'unknown', title: data.title || data.title1 || data.signalEvent1 || 'unnamed' }
         );
       }
 
-      setRefreshTrigger(prev => prev + 1);
+      if (!options?.silent) {
+        setRefreshTrigger(prev => prev + 1);
+      }
     } catch (err: any) {
       handleFirestoreError(err, OperationType.WRITE, `${type}/${data.id || data.slug}`);
     } finally {
-      setLoading(false);
+      if (useGlobalLoading) {
+        setLoading(false);
+      }
     }
   };
 
