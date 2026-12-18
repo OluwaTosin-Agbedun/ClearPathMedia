@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { Mail, CheckCircle2, AlertCircle, ChevronDown, Check, ShieldCheck } from 'lucide-react';
 import CheckEmailModal from '../CheckEmailModal';
+import { trackNewsletterSubscriptionConfirmed } from '../../utils/newsletterTracking';
 
 interface SubscriptionSectionProps {
   title?: string;
@@ -53,6 +54,10 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
   const [checkEmailOpen, setCheckEmailOpen] = useState(false);
   const [activeModalEmail, setActiveModalEmail] = useState('');
 
+  // In-flight & duplicate-confirmation guards
+  const completingRef = useRef(false);
+  const confirmedTrackedRef = useRef(false);
+
   // Step 1: Start Subscription via API
   const handleStartSubscription = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -97,6 +102,9 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
   // Step 2: Complete Subscription via API
   const handleCompleteSubscription = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (completingRef.current || submitted) {
+      return;
+    }
     if (!firstName.trim() || !surname.trim()) {
       setError('Please enter your First Name and Surname.');
       return;
@@ -118,6 +126,7 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
       return;
     }
 
+    completingRef.current = true;
     setSubmitting(true);
     setError('');
 
@@ -135,7 +144,17 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
       });
       const data = await res.json();
 
-      if (data.success) {
+      if (res.ok && data.success) {
+        if (
+          trackNewsletterSubscriptionConfirmed({
+            ok: res.ok,
+            data,
+            token: continuationToken,
+            alreadyTrackedInForm: confirmedTrackedRef.current,
+          })
+        ) {
+          confirmedTrackedRef.current = true;
+        }
         setSubmitted(true);
         setCompletionMessage(data.message || 'Your subscription has been completed successfully. A confirmation email has been sent to you.');
       } else {
@@ -145,6 +164,7 @@ export const SubscriptionSection: React.FC<SubscriptionSectionProps> = ({
       console.error('[SubscriptionSection] Error completing subscription:', err);
       setError(err.message || 'Network error completing subscription.');
     } finally {
+      completingRef.current = false;
       setSubmitting(false);
     }
   };

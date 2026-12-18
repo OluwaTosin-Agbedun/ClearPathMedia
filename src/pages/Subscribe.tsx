@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, ChevronDown, Check, Loader2, AlertCircle } from 'lucide-react';
 import SEO from '../components/SEO';
 import CheckEmailModal from '../components/CheckEmailModal';
 import { getPublishedProgrammeVideos } from '../services/publicContentService';
 import { ProgrammeVideo } from '../types';
+import { trackNewsletterSubscriptionConfirmed } from '../utils/newsletterTracking';
 
 const OCCUPATIONS = [
   'Business Executive',
@@ -69,6 +70,12 @@ export default function Subscribe() {
   const [submittedB, setSubmittedB] = useState(false);
   const [completionMessageB, setCompletionMessageB] = useState('');
   const [errorB, setErrorB] = useState('');
+
+  // In-flight & duplicate-confirmation guards for Step 2 handlers
+  const heroCompletingRef = useRef(false);
+  const heroConfirmedTrackedRef = useRef(false);
+  const footerCompletingRef = useRef(false);
+  const footerConfirmedTrackedRef = useRef(false);
 
   // Fetch published videos for preview strip
   useEffect(() => {
@@ -170,6 +177,9 @@ export default function Subscribe() {
   // Step 2: Complete Subscription (Hero form)
   const handleHeroCompleteSubscription = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (heroCompletingRef.current || submittedA) {
+      return;
+    }
     if (!firstNameA.trim() || !surnameA.trim()) {
       setErrorA('Please enter your First Name and Surname.');
       return;
@@ -191,6 +201,7 @@ export default function Subscribe() {
       return;
     }
 
+    heroCompletingRef.current = true;
     setSubmittingA(true);
     setErrorA('');
 
@@ -208,7 +219,17 @@ export default function Subscribe() {
       });
       const data = await res.json();
 
-      if (data.success) {
+      if (res.ok && data.success) {
+        if (
+          trackNewsletterSubscriptionConfirmed({
+            ok: res.ok,
+            data,
+            token: continuationToken,
+            alreadyTrackedInForm: heroConfirmedTrackedRef.current,
+          })
+        ) {
+          heroConfirmedTrackedRef.current = true;
+        }
         setSubmittedA(true);
         setCompletionMessageA(data.message || 'Your subscription has been completed successfully. A confirmation email has been sent to you.');
       } else {
@@ -218,6 +239,7 @@ export default function Subscribe() {
       console.error('Complete Subscription API error:', err);
       setErrorA(err.message || 'Network error completing subscription.');
     } finally {
+      heroCompletingRef.current = false;
       setSubmittingA(false);
     }
   };
@@ -266,6 +288,9 @@ export default function Subscribe() {
   // Step 2: Complete Subscription (Footer form)
   const handleFooterCompleteSubscription = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (footerCompletingRef.current || submittedB) {
+      return;
+    }
     if (!firstNameB.trim() || !surnameB.trim()) {
       setErrorB('Please enter your First Name and Surname.');
       return;
@@ -287,6 +312,7 @@ export default function Subscribe() {
       return;
     }
 
+    footerCompletingRef.current = true;
     setSubmittingB(true);
     setErrorB('');
 
@@ -304,7 +330,17 @@ export default function Subscribe() {
       });
       const data = await res.json();
 
-      if (data.success) {
+      if (res.ok && data.success) {
+        if (
+          trackNewsletterSubscriptionConfirmed({
+            ok: res.ok,
+            data,
+            token: continuationToken,
+            alreadyTrackedInForm: footerConfirmedTrackedRef.current,
+          })
+        ) {
+          footerConfirmedTrackedRef.current = true;
+        }
         setSubmittedB(true);
         setCompletionMessageB(data.message || 'Your subscription has been completed successfully. A confirmation email has been sent to you.');
       } else {
@@ -314,6 +350,7 @@ export default function Subscribe() {
       console.error('Complete Subscription API error:', err);
       setErrorB(err.message || 'Network error completing subscription.');
     } finally {
+      footerCompletingRef.current = false;
       setSubmittingB(false);
     }
   };
