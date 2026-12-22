@@ -39,7 +39,19 @@ export function trackNewsletterSubscriptionConfirmed({
   alreadyTrackedInForm = false,
 }: TrackConfirmationParams): boolean {
   if (alreadyTrackedInForm) return false;
-  if (!isNewlyConfirmedSubscription(ok, data)) return false;
+  if (!isNewlyConfirmedSubscription(ok, data)) {
+    if (ok && data && data.success === true && typeof console !== 'undefined') {
+      console.warn(
+        '[newsletterTracking] Skipped newsletter_subscription_confirmed: backend response did not confirm a newly active subscription.',
+        {
+          hasActiveStatus: data.status === 'active',
+          newlyConfirmed: data.newlyConfirmed === true,
+          alreadyCompleted: data.alreadyCompleted === true,
+        }
+      );
+    }
+    return false;
+  }
 
   const cleanToken = (token || '').trim();
   if (cleanToken && confirmedTokens.has(cleanToken)) {
